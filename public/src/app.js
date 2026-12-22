@@ -19,8 +19,10 @@ let customCalculatorDrafts = {};
 let timePriceDraft = null;
 let meeting = { running: false, elapsed: 0, startedAt: null, interval: null };
 let toastTimer = null;
-let assistantNotice = null;
 let isRendering = false;
+let assistantOpen = true;
+let assistantBusy = false;
+let assistantMessages = [{ role: 'assistant', content: 'Hi! I’m your WorkCalc assistant. Tell me what you want to understand, and we can work through it together.' }];
 
 const money = (value) => formatMoney(value, state.profile.currency || 'USD');
 const num = (value, fallback = 0) => finite(value, fallback);
@@ -84,6 +86,18 @@ function navButton(item, isMobile = false) {
   const label = isMobile ? (mobileLabels[item.id] || item.label) : item.label;
   return `<button class="nav-item ${active ? 'active' : ''}" data-route="${attr(item.id)}" aria-label="${attr(item.label)}" title="${attr(item.label)}" ${active ? 'aria-current="page"' : ''}><span class="nav-icon">${item.icon}</span><span>${esc(label)}</span>${count ? `<span class="nav-count">${esc(count)}</span>` : ''}</button>`;
 }
+function renderAssistantChat() {
+  const messages = assistantMessages.slice(-12).map((message) =>
+    `<div style="align-self:${message.role === 'user' ? 'flex-end' : 'flex-start'};max-width:90%;padding:10px 12px;border-radius:14px;background:${message.role === 'user' ? 'var(--accent, #6657e8)' : 'var(--surface-2, #202638)'};color:${message.role === 'user' ? '#fff' : 'var(--text, #f4f5fb)'};white-space:pre-wrap;overflow-wrap:anywhere">${esc(message.content)}</div>`
+  ).join('');
+  if (!assistantOpen) return `<button type="button" data-action="assistant-toggle" aria-label="Open WorkCalc assistant" style="position:fixed;right:18px;bottom:82px;z-index:1000;border:0;border-radius:999px;padding:14px 18px;background:#6657e8;color:white;box-shadow:0 8px 30px #0005;font-weight:700">✦ Ask WorkCalc</button>`;
+  return `<section aria-label="WorkCalc chat assistant" style="position:fixed;right:16px;bottom:78px;z-index:1000;width:min(370px,calc(100vw - 28px));height:min(490px,calc(100dvh - 110px));display:flex;flex-direction:column;background:var(--panel, #151b2b);color:var(--text, #f4f5fb);border:1px solid var(--border, #343b50);border-radius:18px;box-shadow:0 18px 55px #0008;overflow:hidden">
+    <header style="display:flex;align-items:center;justify-content:space-between;padding:13px 15px;border-bottom:1px solid var(--border, #343b50)"><div><strong>✦ WorkCalc assistant</strong><div style="font-size:11px;opacity:.7">Ask · clarify · decide</div></div><button type="button" data-action="assistant-toggle" aria-label="Minimize assistant" style="background:transparent;border:0;color:inherit;font-size:22px;padding:2px 8px">−</button></header>
+    <div id="assistant-chat-messages" role="log" aria-live="polite" style="flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:9px;padding:13px">${messages}${assistantBusy ? '<div style="font-size:12px;opacity:.7">WorkCalc is thinking…</div>' : ''}</div>
+    <form id="assistant-chat-form" style="display:flex;gap:8px;padding:11px;border-top:1px solid var(--border, #343b50)"><input id="assistant-chat-input" aria-label="Message WorkCalc assistant" autocomplete="off" placeholder="Ask a follow-up…" style="flex:1;min-width:0;border-radius:12px;padding:11px;background:var(--surface, #202638);color:inherit;border:1px solid var(--border, #343b50)"><button class="button button-primary" type="submit" ${assistantBusy ? 'disabled' : ''}>Send</button></form>
+  </section>`;
+}
+
 function shell(content) {
   const compactName = state.profile.displayName ? esc(state.profile.displayName.split(/\s+/)[0]) : 'Profile';
   return `<div class="app-shell">
@@ -105,8 +119,9 @@ function shell(content) {
         <div class="privacy-card"><span class="privacy-dot"></span><strong>Private by default</strong><p>Your calculations stay in this browser unless you deliberately enable encrypted sync or publish a receipt.</p></div>
         <button class="nav-item" data-route="about" style="margin-top:8px"><span class="nav-icon">✳</span><span>Product principles</span></button>
       </aside>
-      <main class="main" id="main" tabindex="-1">${assistantNotice ? `<section class="card" role="status" aria-live="polite" style="margin-bottom:18px;border:1px solid var(--accent, #8b8cff)"><div class="card-title-row"><div><span class="eyebrow">WORKCALC ASSISTANT</span><h3>One more detail needed</h3></div><button class="button button-quiet button-small" data-action="dismiss-assistant">Dismiss</button></div><p>${esc(assistantNotice)}</p><p class="muted">Your question is still here. Add the missing detail above and submit again.</p></section>` : ''}${content}</main>
+      <main class="main" id="main" tabindex="-1">${content}</main>
     </div>
+    ${renderAssistantChat()}
     <nav class="mobile-bottom" aria-label="Mobile navigation">${MOBILE_NAV.map((id) => navButton(NAV.find((item) => item.id === id), true)).join('')}</nav>
   </div>`;
 }
@@ -920,35 +935,49 @@ function saveChainReceipt() {
 }
 
 async function askWorkCalc(question) {
-  const cleanQuestion = String(question || '').trim();
-  if (!cleanQuestion) { toast('Type a question first.'); return; }
-  assistantNotice = null;
-  const consent = $('#ai-consent')?.checked && apiConfig.features.aiAssistant;
+  const cleanQuestion = String(question || '').trim().slice(0, 1200);
+  if (!cleanQuestion || assistantBusy) return;
+  assistantMessages.push({ role: 'user', content: cleanQuestion });
+  assistantBusy = true;
+  assistantOpen = true;
+  render();
+  const transcript = assistantMessages.slice(-10).map((item) => `${item.role === 'user' ? 'User' : 'WorkCalc'}: ${item.content}`).join('\n');
+  const consent = state.preferences.useCloudAI && apiConfig.features.aiAssistant;
   if (consent) {
     try {
-      const response = await askCloudAI(cleanQuestion);
-      if (response.route === 'timeprice' && response.extracted?.amount != null) timePriceDraft = num(response.extracted.amount);
-      const applied = applyAssistantInputs(response.route, response.extracted || {});
-      if (applied) persist();
-      if (!response.route) {
-        assistantNotice = response.message || 'I need one more detail before I can choose the right calculator.';
+      const response = await askCloudAI(transcript.slice(-3600));
+      const message = response.message || 'I need one more detail before I can guide you.';
+      assistantMessages.push({ role: 'assistant', content: message });
+      assistantBusy = false;
+      if (response.route && response.route !== 'tools') {
+        if (response.route === 'timeprice' && response.extracted?.amount != null) timePriceDraft = num(response.extracted.amount);
+        const applied = applyAssistantInputs(response.route, response.extracted || {});
+        if (applied) persist();
         render();
-        return;
+        go(response.route);
+      } else {
+        render();
       }
-      toast(response.message || 'Question interpreted. WorkCalc will calculate the result locally.');
-      go(response.route); return;
+      return;
     } catch (error) {
-      toast(`Cloud AI unavailable; using local routing. ${error.message}`);
+      assistantMessages.push({ role: 'assistant', content: `I couldn't reach cloud AI just now (${error.message}). I can still help locally—please rephrase your question or tell me which numbers you have.` });
+      assistantBusy = false;
+      render();
+      return;
     }
   }
   const intent = understandPrompt(cleanQuestion);
+  assistantBusy = false;
   if (intent.route === 'timeprice' && intent.amount != null) timePriceDraft = intent.amount;
-  if (intent.route.startsWith('calc/') && intent.amount != null) {
-    applyAssistantInputs(intent.route, { amount: intent.amount });
+  if (intent.route?.startsWith('calc/') && intent.amount != null) applyAssistantInputs(intent.route, { amount: intent.amount });
+  if (intent.route && intent.route !== 'tools') {
+    assistantMessages.push({ role: 'assistant', content: 'I found a relevant WorkCalc tool and opened it. You can continue chatting here if you need help refining the question.' });
+    render();
+    go(intent.route);
+  } else {
+    assistantMessages.push({ role: 'assistant', content: 'I need a little more detail before choosing the right tool. What are you trying to measure, and what information do you already have?' });
+    render();
   }
-  const routeLabels = { timeprice: 'Opening the Time Price Tag.', 'consequence-map': 'Opening your Consequence Map.', decisions: 'Opening the What-If Studio.', workday: 'Opening your 24-Hour Reality.', meeting: 'Opening the Meeting Cost Meter.', 'deadline-lab': 'Opening the Deadline Architect.' };
-  toast(routeLabels[intent.route] || 'Found a starting point. You can refine the inputs next.');
-  go(intent.route);
 }
 
 async function connectVault() {
@@ -984,13 +1013,13 @@ async function restoreRecoveryFile(file) {
 
 function handleClick(event) {
   const button = event.target.closest('button,[data-route]'); if (!button) return;
+  if (button.dataset.action === 'assistant-toggle') { assistantOpen = !assistantOpen; render(); return; }
   if (button.dataset.route) { go(button.dataset.route); return; }
   if (button.dataset.mapPreset) { applyConsequencePreset(button.dataset.mapPreset); return; }
   if (button.dataset.category) { activeCategory = button.dataset.category; render(); return; }
   if (button.dataset.prompt) { const input = $('#ask-input'); if (input) input.value = button.dataset.prompt; askWorkCalc(button.dataset.prompt); return; }
   const id = button.dataset.id;
   switch (button.dataset.action) {
-    case 'dismiss-assistant': assistantNotice = null; render(); break;
     case 'custom-new': customEditingId = null; go('custom'); break;
     case 'custom-cancel': customEditingId = null; go('custom'); break;
     case 'preview-custom': previewCustomBuilder(); break;
@@ -1131,6 +1160,13 @@ function handleChange(event) {
   if (target.matches('#meeting-attendees,#meeting-rate,#meeting-minutes,#meeting-extra,#meeting-frequency')) updateMeetingMeter();
 }
 function handleSubmit(event) {
+  if (event.target.id === 'assistant-chat-form') {
+    event.preventDefault();
+    const input = $('#assistant-chat-input');
+    const question = input?.value || '';
+    if (input) input.value = '';
+    askWorkCalc(question);
+  }
   if (event.target.id === 'ask-form') {
     event.preventDefault(); askWorkCalc($('#ask-input')?.value || '');
   }
