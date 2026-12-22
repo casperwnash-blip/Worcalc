@@ -1,0 +1,11 @@
+node_modules/
+.wrangler/
+.dev.vars*
+.env*
+.DS_Store
+coverage/
+playwright-report/
+test-results/
+
+WorkCalc-Next-Final.zip
+WorkCalc-Next/

@@ -1,0 +1,23 @@
+{
+  "name": "workcalc-reality-engine",
+  "version": "3.2.0",
+  "private": true,
+  "description": "WorkCalc \u2014 a privacy-first personal reality engine for money, time, work and decisions.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "deploy:dry": "wrangler deploy --dry-run",
+    "db:create": "wrangler d1 create workcalc-db",
+    "db:migrate:local": "wrangler d1 migrations apply workcalc-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply workcalc-db --remote",
+    "test": "node --test",
+    "check": "node --check public/src/app.js && node --check public/src/core/catalog.js && node --check public/src/core/math.js && node --check public/src/core/decision.js && node --check public/src/core/store.js && node --check public/src/core/sync.js && node --check src/worker/index.js && node --check public/src/core/formula.js && node --check public/sw.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.102.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
