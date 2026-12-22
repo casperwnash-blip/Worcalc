@@ -19,6 +19,7 @@ let customCalculatorDrafts = {};
 let timePriceDraft = null;
 let meeting = { running: false, elapsed: 0, startedAt: null, interval: null };
 let toastTimer = null;
+let assistantNotice = null;
 let isRendering = false;
 
 const money = (value) => formatMoney(value, state.profile.currency || 'USD');
@@ -104,7 +105,7 @@ function shell(content) {
         <div class="privacy-card"><span class="privacy-dot"></span><strong>Private by default</strong><p>Your calculations stay in this browser unless you deliberately enable encrypted sync or publish a receipt.</p></div>
         <button class="nav-item" data-route="about" style="margin-top:8px"><span class="nav-icon">✳</span><span>Product principles</span></button>
       </aside>
-      <main class="main" id="main" tabindex="-1">${content}</main>
+      <main class="main" id="main" tabindex="-1">${assistantNotice ? `<section class="card" role="status" aria-live="polite" style="margin-bottom:18px;border:1px solid var(--accent, #8b8cff)"><div class="card-title-row"><div><span class="eyebrow">WORKCALC ASSISTANT</span><h3>One more detail needed</h3></div><button class="button button-quiet button-small" data-action="dismiss-assistant">Dismiss</button></div><p>${esc(assistantNotice)}</p><p class="muted">Your question is still here. Add the missing detail above and submit again.</p></section>` : ''}${content}</main>
     </div>
     <nav class="mobile-bottom" aria-label="Mobile navigation">${MOBILE_NAV.map((id) => navButton(NAV.find((item) => item.id === id), true)).join('')}</nav>
   </div>`;
@@ -919,20 +920,28 @@ function saveChainReceipt() {
 }
 
 async function askWorkCalc(question) {
+  const cleanQuestion = String(question || '').trim();
+  if (!cleanQuestion) { toast('Type a question first.'); return; }
+  assistantNotice = null;
   const consent = $('#ai-consent')?.checked && apiConfig.features.aiAssistant;
   if (consent) {
     try {
-      const response = await askCloudAI(question);
+      const response = await askCloudAI(cleanQuestion);
       if (response.route === 'timeprice' && response.extracted?.amount != null) timePriceDraft = num(response.extracted.amount);
       const applied = applyAssistantInputs(response.route, response.extracted || {});
       if (applied) persist();
+      if (!response.route) {
+        assistantNotice = response.message || 'I need one more detail before I can choose the right calculator.';
+        render();
+        return;
+      }
       toast(response.message || 'Question interpreted. WorkCalc will calculate the result locally.');
-      go(response.route || 'tools'); return;
+      go(response.route); return;
     } catch (error) {
       toast(`Cloud AI unavailable; using local routing. ${error.message}`);
     }
   }
-  const intent = understandPrompt(question);
+  const intent = understandPrompt(cleanQuestion);
   if (intent.route === 'timeprice' && intent.amount != null) timePriceDraft = intent.amount;
   if (intent.route.startsWith('calc/') && intent.amount != null) {
     applyAssistantInputs(intent.route, { amount: intent.amount });
@@ -981,6 +990,7 @@ function handleClick(event) {
   if (button.dataset.prompt) { const input = $('#ask-input'); if (input) input.value = button.dataset.prompt; askWorkCalc(button.dataset.prompt); return; }
   const id = button.dataset.id;
   switch (button.dataset.action) {
+    case 'dismiss-assistant': assistantNotice = null; render(); break;
     case 'custom-new': customEditingId = null; go('custom'); break;
     case 'custom-cancel': customEditingId = null; go('custom'); break;
     case 'preview-custom': previewCustomBuilder(); break;
